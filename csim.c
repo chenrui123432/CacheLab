@@ -49,7 +49,7 @@ static void usage(const char *prog)
 }
 
 /*
- * TODO: Simulate one data access at addr.
+ * Simulate one data access at addr.
  * Extract the set index and tag, then update the cache state and counters
  * for a hit, a miss, or a miss with an LRU eviction. An eviction also counts
  * as a miss. Handle s == 0 and s + b == 64 without shifting by 64 bits.
@@ -58,8 +58,66 @@ static void usage(const char *prog)
  */
 static void access_cache(uint64_t addr)
 {
-    (void)addr;
-    (void)tick;
+    size_t index;
+    uint64_t tag;
+    line_t *set;
+    int i, victim;
+    uint64_t oldest;
+
+    /*
+     * Split the address into (tag, set index, block offset).  s may be 0 and
+     * s + b may be 64, so avoid shifting a 64-bit value by 64 (undefined).
+     */
+    if (s == 0)
+        index = 0;
+    else
+        index = (size_t)((addr >> b) & ((((uint64_t)1) << s) - 1));
+    if (s + b >= 64)
+        tag = 0;
+    else
+        tag = addr >> (s + b);
+
+    set = cache + index * (size_t)E;
+
+    /* Hit: refresh recency and return. */
+    for (i = 0; i < E; i++) {
+        if (set[i].valid && set[i].tag == tag) {
+            hits++;
+            set[i].last_used = tick++;
+            if (verbose)
+                printf(" hit");
+            return;
+        }
+    }
+
+    /* Miss: prefer an invalid line, otherwise evict the least recently used. */
+    misses++;
+    victim = -1;
+    for (i = 0; i < E; i++) {
+        if (!set[i].valid) {
+            victim = i;
+            break;
+        }
+    }
+    if (victim < 0) {
+        oldest = UINT64_MAX;
+        victim = 0;
+        for (i = 0; i < E; i++) {
+            if (set[i].last_used < oldest) {
+                oldest = set[i].last_used;
+                victim = i;
+            }
+        }
+        evictions++;
+        if (verbose)
+            printf(" miss eviction");
+    } else if (verbose) {
+        printf(" miss");
+    }
+
+    set[victim].valid = 1;
+    set[victim].tag = tag;
+    set[victim].last_used = tick++;
 }
 
 /* replay - run every data access in the trace through the cache */
